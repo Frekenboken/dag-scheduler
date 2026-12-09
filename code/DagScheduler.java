@@ -254,7 +254,17 @@ public final class DagScheduler {
     private void submit(String id, Map<String, Integer> degree,
                         Map<String, TaskResult> results, Set<String> failedTasks,
                         CountDownLatch unfinished, ExecutorService pool) {
-        results.put(id, new TaskResult(id, Status.READY, "-", 0, 0, null));
+        // Переход WAITING → READY выполняется атомарно и служит защитой от
+        // повторной постановки: второй вызов для той же задачи ничего не делает.
+        // Без этого инвариант «ровно один запуск» держался бы только на том, что
+        // степень обнуляется ровно одним потоком, и любая правка это ломала бы молча.
+        boolean[] first = {false};
+        results.computeIfPresent(id, (key, old) -> {
+            if (old.status != Status.WAITING) return old;
+            first[0] = true;
+            return new TaskResult(id, Status.READY, "-", 0, 0, null);
+        });
+        if (!first[0]) return;
         pool.submit(() -> execute(id, degree, results, failedTasks, unfinished, pool));
     }
 
@@ -417,7 +427,7 @@ public final class DagScheduler {
             cyclic.topologicalSort();
             System.out.println("ЦИКЛ НЕ ОБНАРУЖЕН — ОШИБКА");
         } catch (CyclicGraphException e) {
-            System.out.println("Обнаружено: " + e.getMessage());
+            System.out.println(e.getMessage());
         }
         ScheduleResult cyclicRun = cyclic.runParallel(2);
         System.out.println("Результат parallel: hasCycle=" + cyclicRun.hasCycle
